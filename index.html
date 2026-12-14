@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Conferidor de NF-e</title>
+<style>
+  body{font:15px/1.5 system-ui,sans-serif;margin:0 auto;max-width:1100px;padding:24px}
+  h1{margin:0 0 4px} .box{border:2px dashed #888;border-radius:8px;padding:24px;margin:16px 0}
+  table{border-collapse:collapse;width:100%;font-size:13px} th,td{border:1px solid #ccc;padding:4px 8px;text-align:left;vertical-align:top}
+  .erro{color:#b00020;font-weight:600} .atencao{color:#8a5a00} button{padding:8px 16px;margin:8px 0} @media print{.box,#acoes{display:none}}
+</style>
+<h1>Conferidor de NF-e</h1>
+<p>Confere NCM, CFOP e CST/CSOSN. Os arquivos são lidos só neste computador, nada é enviado.</p>
+<div class="box"><label for="f">Escolha os XMLs das notas (pode selecionar vários):</label><br><input id="f" type="file" accept=".xml" multiple></div>
+<p id="resumo" role="status"></p>
+<div id="acoes" hidden><label>Empresa: <select id="emp"></select></label>
+<button id="pdf">Imprimir / salvar PDF</button> <button id="csv">Baixar CSV (Excel)</button></div>
+<table id="t" hidden><thead><tr><th>Tipo</th><th>Empresa emitente</th><th>Produto</th><th>Problema</th><th>Como corrigir</th><th>Notas</th></tr></thead><tbody></tbody></table>
+<section>
+<h2>Busca de notas (versão de teste)</h2>
+<p>Baixa as NF-e <strong>recebidas</strong> por um CNPJ. Roda no seu computador: o certificado e a senha não saem dele.</p>
+<ol>
+<li>Instale o <a href="https://nodejs.org">Node.js</a> (versão 24).</li>
+<li><a href="busca.js" download>Baixe o busca.js</a> para uma pasta e coloque o certificado A1 (.pfx) nela.</li>
+<li>Nessa pasta, abra o terminal e rode: <code>node --use-system-ca busca.js certificado.pfx CNPJ UF</code></li>
+</ol>
+<p><small>Ainda não testada com certificado real. Nem toda nota vem completa: antes da ciência da operação, a Receita entrega só o resumo. Notas emitidas pela própria empresa não vêm. Espere 1 hora entre consultas sem nota nova.</small></p>
+</section>
+<p><small>Aponta suspeitas para o contador revisar. Não substitui a análise da legislação (benefícios e regras estaduais não são conferidos).</small></p>
+<script>
+const all = (el, n) => [...el.getElementsByTagNameNS('*', n)];
+const one = (el, n) => el && el.getElementsByTagNameNS('*', n)[0];
+const txt = (el, n) => one(el, n)?.textContent.trim() ?? '';
+
+// PIS/Cofins monofásico (lista resumida: Lei 10.147, 10.485 e 13.097).
+// ponytail: só os grupos mais comuns; trocar pela tabela 4.3.10 da EFD quando a contadora validar.
+const MONO = ['3003','3004','3303','3304','3305','3306','3307','34011190','34012010','96032100','2201','2202','2203','4011','4013'];
+
+function conferir(docs) {
+  const out = [], notas = new Map(), canceladas = new Set(), ncmPorProduto = new Map(), series = new Map();
+  for (const {nome, doc} of docs) {
+    if (!doc || doc.getElementsByTagName('parsererror').length) { out.push(['erro', nome, '', '', 'Arquivo não é um XML válido']); continue; }
+    if (['110111', '110112'].includes(txt(doc, 'tpEvento'))) { canceladas.add(txt(doc, 'chNFe')); continue; }
+    const inf = one(doc, 'infNFe');
+    if (!inf) { out.push(['atencao', nome, '', '', 'Não é uma NF-e/NFC-e (ignorado)']); continue; }
+    notas.set(inf.getAttribute('Id')?.replace('NFe', '') || nome, inf);
+  }
+  for (const [chave, inf] of notas) {
+    const ide = one(inf, 'ide'), emit = one(inf, 'emit');
+    const num = txt(ide, 'nNF'), serie = txt(ide, 'serie'), mod = txt(ide, 'mod');
+    const emitente = txt(emit, 'xNome'), cnpj = txt(emit, 'CNPJ') || txt(emit, 'CPF');
+    const crt = txt(emit, 'CRT'), idDest = txt(ide, 'idDest'), tpNF = txt(ide, 'tpNF');
+    const k = JSON.stringify([emitente, `CNPJ ${cnpj}, modelo ${mod}, série ${serie}`]);
+    (series.get(k) ?? series.set(k, new Set()).get(k)).add(+num);
+    if (canceladas.has(chave)) { out.push(['atencao', num, emitente, '', 'Nota cancelada: não escriturar como válida']); continue; }
+
+    for (const det of all(inf, 'det')) {
+      const prod = one(det, 'prod'), item = `${txt(prod, 'cProd')} - ${txt(prod, 'xProd')}`;
+      const add = (tipo, msg) => out.push([tipo, num, emitente, item, msg]);
+      const ncm = txt(prod, 'NCM'), cfop = txt(prod, 'CFOP');
+      const icms = one(det, 'ICMS'), cst = txt(icms, 'CST'), csosn = txt(icms, 'CSOSN');
+      const pis = txt(one(det, 'PIS'), 'CST');
+
+      if (!/^\d{8}$/.test(ncm)) { if (ncm !== '00') add('erro', `NCM inválido: "${ncm}"`); }
+      else if (ncm === '00000000') add('erro', 'NCM zerado');
+      else {
+        const p = `${cnpj}|${txt(prod, 'cProd')}`, ant = ncmPorProduto.get(p);
+        if (ant && ant !== ncm) add('atencao', `Mesmo produto com NCM diferente: ${ant} e ${ncm}`);
+        ncmPorProduto.set(p, ncm);
+      }
+
+      const esperado = (tpNF === '0' ? '123' : '567')[+idDest - 1];
+      if (!/^[123567]\d{3}$/.test(cfop)) add('erro', `CFOP inválido: "${cfop}"`);
+      else if (esperado && cfop[0] !== esperado)
+        add('erro', `CFOP ${cfop} não combina com a operação (deveria começar com ${esperado})`);
+
+      if (icms) {
+        const simples = crt === '1' || crt === '4';
+        // ICMS monofásico de combustíveis (CST 02/15/53/61) vale também para o Simples.
+        if (simples && cst && !['02','15','53','61'].includes(cst)) add('erro', `Emitente do Simples usando CST ${cst} (deveria ser CSOSN)`);
+        if (!simples && crt && csosn) add('erro', `Emitente fora do Simples usando CSOSN ${csosn} (deveria ser CST)`);
+        const cfopSemSt = ['5101','5102','6101','6102'], st = cst === '60' || csosn === '500';
+        if (st && cfopSemSt.includes(cfop)) add('atencao', `ICMS já retido por ST (${cst || csosn}) com CFOP ${cfop} de tributação normal`);
+        if (['5405','6404'].includes(cfop) && !st) add('atencao', `CFOP ${cfop} é de ST já retida, mas CST/CSOSN é ${cst || csosn}`);
+      }
+
+      if (txt(ide, 'dhEmi') < '2027' && MONO.some(m => ncm.startsWith(m))) { // PIS/Cofins acaba em 2027 (LC 214/2025)
+        if (['5102','5405','6102','6404'].includes(cfop) && pis === '01')
+          add('atencao', `NCM ${ncm} é monofásico: revenda com PIS CST 01 pode estar pagando PIS/Cofins em dobro`);
+        else if (crt === '1') add('atencao', `NCM ${ncm} é monofásico: conferir a segregação da receita no PGDAS`);
+      }
+
+      if (crt === '3' && txt(ide, 'dhEmi') >= '2026' && !one(det, 'IBSCBS'))
+        add('atencao', 'Sem os campos de IBS/CBS');
+    }
+  }
+  for (const [k, nums] of series) {
+    const n = [...nums].sort((a, b) => a - b);
+    const falta = [];
+    for (let i = 1; i < n.length; i++) if (n[i] - n[i-1] > 1)
+      falta.push(n[i] - n[i-1] === 2 ? n[i] - 1 : `${n[i-1] + 1} a ${n[i] - 1}`);
+    // numeração só faz sentido para quem manda o lote de saídas; por isso é "atenção"
+    if (falta.length) out.push(['atencao', '', ...JSON.parse(k), `Números não encontrados: ${falta.join(', ')}`]);
+  }
+  return {linhas: out, total: notas.size};
+}
+
+const CORRIGIR = [
+  [/NCM/, 'Revisar o NCM no cadastro do produto (tabela TIPI)'],
+  [/CFOP .*não combina|CFOP inválido/, 'Revisar o CFOP conforme o destino da operação'],
+  [/CSOSN|CST \d+ \(/, 'Ajustar o código de ICMS ao regime da empresa'],
+  [/ST/, 'Alinhar CFOP e CST/CSOSN quanto à substituição tributária'],
+  [/monofásico/, 'Conferir a tributação de PIS/Cofins e a segregação da receita'],
+  [/IBS/, 'Atualizar o emissor e o cadastro para informar IBS/CBS'],
+  [/cancelada/, 'Excluir da escrituração como nota válida'],
+  [/não encontrados/, 'Conferir se faltou XML, se foi inutilizada ou cancelada'],
+];
+
+// Uma linha por empresa + produto + problema, com todas as notas afetadas.
+function agrupar(linhas) {
+  const g = new Map();
+  for (const [tipo, num, empresa, item, msg] of linhas) {
+    const k = JSON.stringify([tipo, empresa, item, msg]);
+    const x = g.get(k) ?? g.set(k, {tipo, empresa, item, msg, notas: new Set()}).get(k);
+    if (num) x.notas.add(num);
+  }
+  return [...g.values()]
+    .sort((a, b) => (a.tipo === 'erro' ? 0 : 1) - (b.tipo === 'erro' ? 0 : 1) || b.notas.size - a.notas.size)
+    .map(x => [x.tipo, x.empresa, x.item, x.msg, CORRIGIR.find(([re]) => re.test(x.msg))?.[1] ?? '', [...x.notas].join(', ')]);
+}
+
+let linhas = [];
+const $ = id => document.getElementById(id);
+$('f').onchange = async e => {
+  const docs = await Promise.all([...e.target.files].map(async f =>
+    ({nome: f.name, doc: new DOMParser().parseFromString(await f.text(), 'text/xml')})));
+  const r = conferir(docs);
+  linhas = agrupar(r.linhas);
+  const erros = linhas.filter(l => l[0] === 'erro').length;
+  $('resumo').textContent = `${r.total} nota(s) conferida(s): ${erros} erro(s) e ${linhas.length - erros} ponto(s) de atenção, agrupados por produto.`;
+  const empresas = [...new Set(linhas.map(l => l[1]).filter(Boolean))].sort();
+  $('emp').replaceChildren(new Option('Todas as empresas', ''), ...empresas.map(n => new Option(n, n)));
+  mostrar();
+};
+const visiveis = () => linhas.filter(l => !$('emp').value || l[1] === $('emp').value);
+function mostrar() {
+  $('t').tBodies[0].replaceChildren(...visiveis().map(l => {
+    const tr = document.createElement('tr');
+    l.forEach((v, i) => { const td = tr.insertCell(); td.textContent = i ? v : v === 'erro' ? 'Erro' : 'Atenção'; if (!i) td.className = v; });
+    return tr;
+  }));
+  $('t').hidden = $('acoes').hidden = !linhas.length;
+}
+$('emp').onchange = mostrar;
+$('pdf').onclick = () => print();
+$('csv').onclick = () => {
+  // prefixo ' impede o Excel de executar texto vindo do XML como fórmula
+  const cel = v => `"${String(v).replace(/^([=+\-@])/, "'$1").replaceAll('"', '""')}"`;
+  const csv = [['Tipo','Empresa emitente','Produto','Problema','Como corrigir','Notas'], ...visiveis()].map(l => l.map(cel).join(';')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['﻿' + csv], {type: 'text/csv'}));
+  a.download = 'conferencia.csv'; a.click(); URL.revokeObjectURL(a.href);
+};
+
+// Autoteste: abrir com #teste no fim do endereço
+if (location.hash === '#teste') {
+  const nota = (n, ncm, cfop, icms) => ({nome: n, doc: new DOMParser().parseFromString(
+    `<NFe><infNFe Id="NFe${n}"><ide><nNF>${n}</nNF><serie>1</serie><mod>55</mod><idDest>1</idDest><tpNF>1</tpNF><dhEmi>2026-12-01</dhEmi></ide>
+     <emit><CNPJ>1</CNPJ><xNome>Loja</xNome><CRT>1</CRT></emit><det nItem="1"><prod><cProd>A</cProd><xProd>x</xProd><NCM>${ncm}</NCM><CFOP>${cfop}</CFOP></prod>
+     <imposto><ICMS>${icms}</ICMS></imposto></det></infNFe></NFe>`, 'text/xml')});
+  const ok = conferir([nota(1, '61091000', '5102', '<CSOSN>102</CSOSN>')]).linhas;
+  const ruim = conferir([nota(1, '123', '6102', '<CST>00</CST>'), nota(3, '61091000', '5405', '<CSOSN>102</CSOSN>')]).linhas.map(l => l[4]).join('\n');
+  let passou = !ok.length && ['NCM inválido', 'não combina', 'deveria ser CSOSN', 'ST já retida', 'não encontrados: 2'].every(s => ruim.includes(s));
+  const g = agrupar(conferir([nota(1, '123', '5102', '<CSOSN>102</CSOSN>'), nota(2, '123', '5102', '<CSOSN>102</CSOSN>')]).linhas);
+  const grupoOk = g.length === 1 && g[0][5] === '1, 2' && g[0][4].includes('NCM');
+  passou &&= grupoOk;
+  document.title = passou ? 'TESTE OK' : 'TESTE FALHOU';
+  $('resumo').textContent = document.title + (passou ? '' : ' ' + JSON.stringify(ok) + ruim);
+}
+</script>
+</html>
