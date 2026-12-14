@@ -2,8 +2,9 @@
 !.gitignore
 !index.html
 !busca.js
-!Abrir Conferidor.bat
+!abrir.cs
+!selo.ico
 !empacotar.py
-!licenca-node.txt
-!Conferidor.zip
 !instalador.iss
+!licenca-node.txt
+!ContadorCerto.zip
