@@ -1,6 +1,7 @@
 // Busca NF-e, CT-e e NFS-e nacional emitidos contra o CNPJ, com o certificado A1 do cliente.
 // Não busca NFC-e nem NFS-e de prefeituras fora do padrão nacional.
-// Uso:    node --use-system-ca busca.js certificado.pfx CNPJ UF [homologacao]
+// Tela:   node --use-system-ca busca.js          (abre no navegador)
+// Linha:  node --use-system-ca busca.js certificado.pfx CNPJ UF [homologacao]
 // Teste:  node busca.js --teste
 'use strict';
 const fs = require('fs'), path = require('path'), https = require('https'), zlib = require('zlib');
@@ -49,30 +50,30 @@ function pedir(opcoes, corpo, aceitos = [200]) {
 const gravarXml = (pasta, prefixo, docs) => docs.forEach(d => fs.writeFileSync(path.join(pasta, `${prefixo}-${d.nsu}-${d.tipo}.xml`), d.xml));
 const lerMarca = (arq, inicial) => fs.existsSync(arq) ? fs.readFileSync(arq, 'utf8').trim() : inicial;
 
-async function buscarSoap(chave, {agent, hom, uf, cnpj, pasta}) {
+async function buscarSoap(chave, {agent, hom, uf, cnpj, pasta, log}) {
   const s = SOAP[chave], marca = path.join(pasta, `ultimo_nsu_${chave}.txt`);
   let nsu = lerMarca(marca, '0'.repeat(15)), total = 0;
   for (;;) {
     const corpo = envelope(s, hom ? 2 : 1, uf, cnpj, nsu);
     const r = ler(await pedir({agent, host: `${hom ? 'hom1' : 'www1'}.${s.dominio}`, method: 'POST', path: `/${s.sv}/${s.sv}.asmx`,
       headers: {'Content-Type': `application/soap+xml; charset=utf-8; action="${s.ns}/wsdl/${s.sv}/${s.metodo}"`, 'Content-Length': Buffer.byteLength(corpo)}}, corpo));
-    if (r.cStat !== '138') { console.log(`${s.Nome}: ${r.cStat} ${r.motivo}`); break; } // 137 = nada novo, 656 = consultou demais
+    if (r.cStat !== '138') { log(`${s.Nome}: ${r.cStat} ${r.motivo}`); break; } // 137 = nada novo, 656 = consultou demais
     gravarXml(pasta, chave, r.docs);
     total += r.docs.length;
     nsu = r.ultNSU;
     fs.writeFileSync(marca, nsu); // grava depois dos arquivos: se cair no meio, baixa de novo sem perder nota
     if (nsu >= r.maxNSU) break;
   }
-  console.log(`${s.Nome}: ${total} documento(s) novo(s).`);
+  log(`${s.Nome}: ${total} documento(s) novo(s).`);
 }
 
-async function buscarNfse({agent, hom, cnpj, pasta}) {
+async function buscarNfse({agent, hom, cnpj, pasta, log}) {
   const marca = path.join(pasta, 'ultimo_nsu_nfse.txt');
   let nsu = Number(lerMarca(marca, '0')), total = 0;
   for (;;) {
     const r = lerNfse(await pedir({agent, host: hom ? 'adn.producaorestrita.nfse.gov.br' : 'adn.nfse.gov.br',
       path: `/contribuintes/DFe/${nsu}?cnpjConsulta=${cnpj}&lote=true`}, undefined, [200, 400, 404]));
-    if (r.status === 'REJEICAO') { console.log(`NFS-e: rejeitado ${r.erros}`); break; }
+    if (r.status === 'REJEICAO') { log(`NFS-e: rejeitado ${r.erros}`); break; }
     const ultimo = Math.max(nsu, ...r.docs.map(d => d.nsu));
     if (ultimo === nsu) break; // fim da fila
     gravarXml(pasta, 'nfse', r.docs);
@@ -81,7 +82,7 @@ async function buscarNfse({agent, hom, cnpj, pasta}) {
     fs.writeFileSync(marca, String(nsu));
     await new Promise(ok => setTimeout(ok, 1000));
   }
-  console.log(`NFS-e: ${total} documento(s) novo(s).`);
+  log(`NFS-e: ${total} documento(s) novo(s).`);
 }
 
 // Lê a senha sem mostrar na tela; ela não é gravada em lugar nenhum.
@@ -93,29 +94,68 @@ function pedirSenha() {
   });
 }
 
-async function main([pfx, cnpj = '', sigla = '', ambiente]) {
-  cnpj = cnpj.toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const uf = UF[sigla.toUpperCase()];
-  if (!pfx || !/^[A-Z0-9]{12}\d{2}$/.test(cnpj) || !uf)
-    throw new Error('Uso: node --use-system-ca busca.js certificado.pfx CNPJ UF [homologacao]');
-  const hom = ambiente === 'homologacao';
-  const cert = {pfx: fs.readFileSync(pfx), passphrase: await pedirSenha()};
+const pastaDe = (cnpj, hom) => path.join(__dirname, 'notas', cnpj + (hom ? '-homologacao' : ''));
+
+function validar(cnpj = '', sigla = '') {
+  cnpj = String(cnpj).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const uf = UF[String(sigla).toUpperCase()];
+  if (!/^[A-Z0-9]{12}\d{2}$/.test(cnpj) || !uf) throw new Error('Confira o CNPJ (14 caracteres) e a sigla do estado.');
+  return {cnpj, uf};
+}
+
+async function executar(cert, {cnpj, uf}, hom, log) {
   require('tls').createSecureContext(cert); // falha aqui, uma vez, se o arquivo ou a senha estiverem errados
   const agent = new https.Agent({...cert, keepAlive: true});
-  const pasta = path.join(__dirname, 'notas', cnpj + (hom ? '-homologacao' : ''));
+  const pasta = pastaDe(cnpj, hom);
   fs.mkdirSync(pasta, {recursive: true});
-  const ctx = {agent, hom, uf, cnpj, pasta};
+  const ctx = {agent, hom, uf, cnpj, pasta, log};
+  let falhas = 0;
   // Uma fonte com problema não impede as outras.
   for (const [nome, buscar] of [['NF-e', () => buscarSoap('nfe', ctx)], ['CT-e', () => buscarSoap('cte', ctx)], ['NFS-e', () => buscarNfse(ctx)]]) {
     try { await buscar(); }
-    catch (e) {
-      if (/mac verify|unsupported/i.test(e.message)) throw e;
-      console.log(`${nome}: falhou (${e.message})`);
-      process.exitCode = 1;
-    }
+    catch (e) { log(`${nome}: falhou (${e.message})`); falhas++; }
   }
   agent.destroy();
-  console.log(`Arquivos em ${pasta}. Sem nota nova, espere 1 hora antes de consultar de novo.`);
+  return {pasta, falhas};
+}
+
+const explicar = e => /mac verify/i.test(e.message) ? 'Senha do certificado incorreta.'
+  : /unsupported/i.test(e.message) ? 'Certificado com criptografia antiga: exporte o .pfx de novo pelo Windows com AES256-SHA256.'
+  : /not enough data|too long|wrong tag|asn1/i.test(e.message) ? 'O arquivo não é um certificado A1 (.pfx) válido.'
+  : e.message;
+
+async function main([pfx, cnpj, sigla, ambiente]) {
+  const empresa = validar(cnpj, sigla);
+  const cert = {pfx: fs.readFileSync(pfx), passphrase: await pedirSenha()};
+  const r = await executar(cert, empresa, ambiente === 'homologacao', console.log);
+  if (r.falhas) process.exitCode = 1;
+  console.log(`Arquivos em ${r.pasta}. Sem nota nova, espere 1 hora antes de consultar de novo.`);
+}
+
+// Tela local: só este computador acessa (127.0.0.1) e só a página aberta por aqui conhece o código de acesso.
+function painel() {
+  const token = require('crypto').randomBytes(16).toString('hex');
+  const servidor = require('http').createServer(async (req, res) => {
+    const responder = (codigo, tipo, corpo) => { res.writeHead(codigo, {'Content-Type': tipo, 'Cache-Control': 'no-store'}); res.end(corpo); };
+    const json = (codigo, dados) => responder(codigo, 'application/json; charset=utf-8', JSON.stringify(dados));
+    if (req.headers.host !== `127.0.0.1:${servidor.address().port}`) return responder(403, 'text/plain', '');
+    if (req.method === 'GET' && req.url.split('?')[0] === '/') return responder(200, 'text/html; charset=utf-8', fs.readFileSync(path.join(__dirname, 'index.html')));
+    if (req.method !== 'POST' || req.url !== '/api/buscar' || req.headers['x-token'] !== token) return responder(404, 'text/plain', '');
+    try {
+      const partes = []; let tamanho = 0;
+      for await (const p of req) { if ((tamanho += p.length) > 1e6) throw new Error('Arquivo grande demais para um certificado.'); partes.push(p); }
+      const d = JSON.parse(Buffer.concat(partes).toString());
+      const empresa = validar(d.cnpj, d.uf), avisos = [];
+      const r = await executar({pfx: Buffer.from(d.pfx, 'base64'), passphrase: d.senha}, empresa, false, m => avisos.push(m));
+      const notas = fs.readdirSync(r.pasta).filter(n => n.endsWith('.xml')).map(n => ({nome: n, xml: fs.readFileSync(path.join(r.pasta, n), 'utf8')}));
+      json(200, {avisos, notas, pasta: r.pasta});
+    } catch (e) { json(400, {erro: explicar(e)}); }
+  });
+  servidor.listen(0, '127.0.0.1', () => {
+    const url = `http://127.0.0.1:${servidor.address().port}/#${token}`;
+    console.log(`Tela aberta no navegador. Se não abrir, copie o endereço:\n${url}\nDeixe esta janela aberta enquanto usar.`);
+    if (!process.env.SEM_NAVEGADOR) require('child_process').exec(`start "" "${url}"`);
+  });
 }
 
 function teste() {
@@ -135,11 +175,8 @@ function teste() {
 }
 
 if (process.argv[2] === '--teste') teste();
+else if (process.argv.length < 3) painel();
 else main(process.argv.slice(2)).catch(e => {
-  const dica = /mac verify/i.test(e.message) ? 'Senha do certificado incorreta.'
-    : /unsupported/i.test(e.message) ? 'Certificado com criptografia antiga: exporte o .pfx de novo pelo Windows com AES256-SHA256.'
-    : /not enough data|too long|wrong tag|asn1/i.test(e.message) ? 'O arquivo não é um certificado A1 (.pfx) válido.'
-    : e.message;
-  console.error('Erro: ' + dica);
+  console.error('Erro: ' + explicar(e));
   process.exitCode = 1;
 });

@@ -4,31 +4,59 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Conferidor de NF-e</title>
 <style>
-  body{font:15px/1.5 system-ui,sans-serif;margin:0 auto;max-width:1100px;padding:24px}
-  h1{margin:0 0 4px} .box{border:2px dashed #888;border-radius:8px;padding:24px;margin:16px 0}
-  table{border-collapse:collapse;width:100%;font-size:13px} th,td{border:1px solid #ccc;padding:4px 8px;text-align:left;vertical-align:top}
-  .erro{color:#b00020;font-weight:600} .atencao{color:#8a5a00} button{padding:8px 16px;margin:8px 0} @media print{.box,#acoes{display:none}}
+  :root{--azul:#1f4fd8;--tinta:#172033;--cinza:#667085;--linha:#e4e7ec;--fundo:#f4f6fb}
+  *{box-sizing:border-box} body{margin:0;background:var(--fundo);color:var(--tinta);font:15px/1.5 system-ui,"Segoe UI",sans-serif}
+  header{background:linear-gradient(120deg,#0f2a7a,var(--azul));color:#fff;padding:28px 24px 64px}
+  header div,main{max-width:1100px;margin:0 auto} header h1{margin:0;font-size:28px} header p{margin:4px 0 0;opacity:.85}
+  main{padding:0 24px 40px;margin-top:-40px} .card{background:#fff;border:1px solid var(--linha);border-radius:14px;padding:22px;margin-bottom:16px;box-shadow:0 6px 24px #1720330f}
+  h2{margin:0 0 12px;font-size:18px} .campos{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
+  label{display:block;font-size:13px;font-weight:600;color:var(--cinza)}
+  input,select{display:block;width:100%;margin-top:4px;padding:9px 10px;border:1px solid #cfd4dc;border-radius:8px;font:inherit;color:var(--tinta);background:#fff}
+  button,.botao{display:inline-block;border:0;border-radius:8px;padding:10px 18px;font:600 14px system-ui;background:var(--azul);color:#fff;cursor:pointer;text-decoration:none;margin:12px 8px 0 0}
+  button.leve{background:#eef2ff;color:var(--azul)} button:disabled{opacity:.45;cursor:not-allowed}
+  :focus-visible{outline:3px solid #f5a623;outline-offset:2px}
+  .numeros{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));margin-bottom:16px}
+  .numeros .card{margin:0;padding:16px} .numeros b{display:block;font-size:30px} .numeros span{color:var(--cinza);font-size:13px}
+  .rolar{overflow-x:auto} table{border-collapse:collapse;width:100%;font-size:13px} th,td{border-bottom:1px solid var(--linha);padding:9px 10px;text-align:left;vertical-align:top}
+  th{color:var(--cinza);font-size:12px;text-transform:uppercase}
+  .erro span,.atencao span{display:inline-block;border-radius:20px;padding:2px 10px;font-weight:600;background:#fee4e2;color:#b42318} .atencao span{background:#fef0c7;color:#93540a}
+  #demo-aviso{background:#fef0c7;border-color:#f5d67b;font-weight:600} small{color:var(--cinza)}
+  [hidden]{display:none!important}
+  @media print{header,.sem-imprimir{display:none} main{margin:0} .card{box-shadow:none}}
 </style>
-<h1>Conferidor de NF-e</h1>
-<p>Confere NCM, CFOP e CST/CSOSN. Os arquivos são lidos só neste computador, nada é enviado.</p>
-<div class="box"><label for="f">Escolha os XMLs das notas (pode selecionar vários):</label><br><input id="f" type="file" accept=".xml" multiple></div>
-<p id="resumo" role="status"></p>
-<div id="acoes" hidden><label>Empresa: <select id="emp"></select></label>
-<button id="pdf">Imprimir / salvar PDF</button> <button id="csv">Baixar CSV (Excel)</button></div>
-<table id="t" hidden><thead><tr><th>Tipo</th><th>Empresa emitente</th><th>Produto</th><th>Problema</th><th>Como corrigir</th><th>Notas</th></tr></thead><tbody></tbody></table>
-<section>
-<h2>Busca de notas (versão de teste)</h2>
-<p>Baixa NF-e, CT-e (transporte) e NFS-e do padrão nacional (serviço) de um CNPJ. <strong>Não busca NFC-e</strong> nem NFS-e de prefeituras fora do padrão nacional. Roda no seu computador: o certificado e a senha não saem dele.</p>
-<ol>
-<li>Instale o <a href="https://nodejs.org">Node.js</a> (versão 24).</li>
-<li><a href="busca.zip" download>Baixe o busca.zip</a>, clique nele com o botão direito e escolha <strong>Extrair tudo</strong>.</li>
-<li>Coloque o certificado A1 (.pfx) na pasta extraída.</li>
-<li>Dê dois cliques em <strong>busca.bat</strong>. Ele pergunta o CNPJ, o estado e a senha.</li>
-</ol>
-<p><small>O Windows pode avisar que o arquivo veio da internet. A senha não aparece enquanto você digita.</small></p>
-<p><small>Ainda não testada com certificado real. Nem toda nota vem completa: antes da ciência da operação, a Receita entrega só o resumo. NF-e emitidas pela própria empresa não vêm. Espere 1 hora entre consultas sem nota nova.</small></p>
+<header><div><h1>Conferidor de NF-e</h1><p>Busca as notas e aponta o que está errado em NCM, CFOP e CST. Tudo roda no seu computador.</p></div></header>
+<main>
+<section class="card sem-imprimir">
+  <h2>Buscar notas</h2>
+  <form id="busca">
+    <div class="campos">
+      <label>Certificado A1 (.pfx)<input id="pfx" type="file" accept=".pfx,.p12" required></label>
+      <label>Senha do certificado<input id="senha" type="password" autocomplete="off" required></label>
+      <label>CNPJ<input id="cnpj" placeholder="00.000.000/0000-00" required></label>
+      <label>Estado<select id="uf"></select></label>
+    </div>
+    <button id="buscar">Buscar notas</button>
+    <button type="button" class="leve" id="demo">Ver demonstração</button>
+  </form>
+  <div id="sem-programa" hidden>
+    <p>Para buscar notas de verdade: instale o <a href="https://nodejs.org">Node.js</a> 24, <a href="busca.zip" download>baixe o programa</a>, extraia tudo e abra o <strong>busca.bat</strong>. Esta tela abre sozinha, já liberada.</p>
+    <small>Versão de teste, ainda não testada com certificado real. Traz NF-e, CT-e e NFS-e nacional; não traz NFC-e nem NFS-e de prefeituras fora do padrão nacional.</small>
+  </div>
 </section>
-<p><small>Aponta suspeitas para o contador revisar. Não substitui a análise da legislação (benefícios e regras estaduais não são conferidos).</small></p>
+<section class="card sem-imprimir">
+  <h2>Já tenho os XMLs</h2>
+  <label>Selecione um ou vários<input id="f" type="file" accept=".xml" multiple></label>
+</section>
+<p id="resumo" class="card" role="status" hidden></p>
+<p id="demo-aviso" class="card" hidden>Demonstração: empresas e notas inventadas. Nada veio da Receita.</p>
+<div id="numeros" class="numeros" hidden></div>
+<section id="sec-notas" class="card" hidden><h2>Notas</h2><div class="rolar"><table id="notas"><thead><tr><th>Tipo</th><th>Número</th><th>Emitente</th><th>Valor</th></tr></thead><tbody></tbody></table></div></section>
+<section id="sec-problemas" class="card" hidden><h2>O que corrigir</h2>
+  <div id="acoes" class="sem-imprimir"><label>Empresa<select id="emp"></select></label><button id="pdf" type="button">Imprimir / salvar PDF</button><button id="csv" type="button" class="leve">Baixar para Excel</button></div>
+  <div class="rolar"><table id="t"><thead><tr><th>Tipo</th><th>Empresa</th><th>Produto</th><th>Problema</th><th>Como corrigir</th><th>Notas</th></tr></thead><tbody></tbody></table></div>
+</section>
+<small>Aponta suspeitas para o contador revisar. Não substitui a análise da legislação (benefícios e regras estaduais não são conferidos).</small>
+</main>
 <script>
 const all = (el, n) => [...el.getElementsByTagNameNS('*', n)];
 const one = (el, n) => el && el.getElementsByTagNameNS('*', n)[0];
@@ -133,25 +161,50 @@ function agrupar(linhas) {
 
 let linhas = [];
 const $ = id => document.getElementById(id);
-$('f').onchange = async e => {
-  const docs = await Promise.all([...e.target.files].map(async f =>
-    ({nome: f.name, doc: new DOMParser().parseFromString(await f.text(), 'text/xml')})));
-  const r = conferir(docs);
+const ler = xml => new DOMParser().parseFromString(xml, 'text/xml');
+const brl = v => v ? Number(v).toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'}) : '';
+
+function resumoNota(doc) {
+  if (one(doc, 'infCte')) return ['CT-e', txt(doc, 'nCT'), txt(one(doc, 'emit'), 'xNome'), txt(doc, 'vTPrest')];
+  if (one(doc, 'infNFSe')) return ['NFS-e', txt(doc, 'nNFSe'), txt(one(doc, 'emit'), 'xNome'), txt(doc, 'vLiq') || txt(doc, 'vServ')];
+  if (one(doc, 'infNFe')) return ['NF-e', txt(doc, 'nNF'), txt(one(doc, 'emit'), 'xNome'), txt(doc, 'vNF')];
+  if (one(doc, 'resNFe')) return ['NF-e (resumo)', txt(doc, 'chNFe').slice(25, 34).replace(/^0+/, ''), txt(doc, 'xNome'), txt(doc, 'vNF')];
+}
+
+function exibir(arquivos, demo = false) {
+  const docs = arquivos.map(a => ({nome: a.nome, doc: ler(a.xml)}));
+  const notas = docs.map(d => resumoNota(d.doc)).filter(Boolean);
+  // CT-e, NFS-e e resumos aparecem na lista, mas não passam pela conferência.
+  const r = conferir(docs.filter(d => one(d.doc, 'infNFe') || txt(d.doc, 'tpEvento') || d.doc.getElementsByTagName('parsererror').length));
   linhas = agrupar(r.linhas);
   const erros = linhas.filter(l => l[0] === 'erro').length;
-  $('resumo').textContent = `${r.total} nota(s) conferida(s): ${erros} erro(s) e ${linhas.length - erros} ponto(s) de atenção, agrupados por produto.`;
+  $('numeros').replaceChildren(...[[notas.length, 'documentos'], [r.total, 'NF-e conferidas'], [erros, 'erros'], [linhas.length - erros, 'pontos de atenção']].map(([n, nome]) => {
+    const d = document.createElement('div'), b = document.createElement('b'), sp = document.createElement('span');
+    d.className = 'card'; b.textContent = n; sp.textContent = nome; d.append(b, sp); return d;
+  }));
+  $('notas').tBodies[0].replaceChildren(...notas.map(n => linha([n[0], n[1], n[2], brl(n[3])])));
   const empresas = [...new Set(linhas.map(l => l[1]).filter(Boolean))].sort();
   $('emp').replaceChildren(new Option('Todas as empresas', ''), ...empresas.map(n => new Option(n, n)));
   mostrar();
-};
+  $('numeros').hidden = false;
+  $('sec-notas').hidden = !notas.length;
+  $('sec-problemas').hidden = !linhas.length;
+  $('demo-aviso').hidden = !demo;
+}
+
+function linha(valores) {
+  const tr = document.createElement('tr');
+  for (const v of valores) tr.insertCell().textContent = v;
+  return tr;
+}
 const visiveis = () => linhas.filter(l => !$('emp').value || l[1] === $('emp').value);
 function mostrar() {
-  $('t').tBodies[0].replaceChildren(...visiveis().map(l => {
-    const tr = document.createElement('tr');
-    l.forEach((v, i) => { const td = tr.insertCell(); td.textContent = i ? v : v === 'erro' ? 'Erro' : 'Atenção'; if (!i) td.className = v; });
+  $('t').tBodies[0].replaceChildren(...visiveis().map(([tipo, ...resto]) => {
+    const tr = linha(['', ...resto]), selo = document.createElement('span');
+    selo.textContent = tipo === 'erro' ? 'Erro' : 'Atenção';
+    tr.cells[0].className = tipo; tr.cells[0].append(selo);
     return tr;
   }));
-  $('t').hidden = $('acoes').hidden = !linhas.length;
 }
 $('emp').onchange = mostrar;
 $('pdf').onclick = () => print();
@@ -163,6 +216,49 @@ $('csv').onclick = () => {
   a.href = URL.createObjectURL(new Blob(['﻿' + csv], {type: 'text/csv'}));
   a.download = 'conferencia.csv'; a.click(); URL.revokeObjectURL(a.href);
 };
+
+function avisar(msg) { $('resumo').textContent = msg; $('resumo').hidden = !msg; }
+$('f').onchange = async e => { avisar(''); exibir(await Promise.all([...e.target.files].map(async f => ({nome: f.name, xml: await f.text()})))); };
+
+$('uf').replaceChildren(...'MS AC AL AM AP BA CE DF ES GO MA MG MT PA PB PE PI PR RJ RN RO RR RS SC SE SP TO'.split(' ').map(u => new Option(u, u)));
+// A busca só funciona quando a tela é aberta pelo programa (busca.bat); no site ela fica desligada.
+const token = location.hostname === '127.0.0.1' ? location.hash.slice(1) : '';
+if (!token) { $('buscar').disabled = true; $('sem-programa').hidden = false; for (const id of ['pfx', 'senha', 'cnpj', 'uf']) $(id).disabled = true; }
+
+$('busca').onsubmit = async e => {
+  e.preventDefault();
+  $('buscar').disabled = true; avisar('Buscando as notas, aguarde...');
+  try {
+    const bytes = new Uint8Array(await $('pfx').files[0].arrayBuffer());
+    const resp = await fetch('/api/buscar', {method: 'POST', headers: {'X-Token': token},
+      body: JSON.stringify({pfx: btoa(String.fromCharCode(...bytes)), senha: $('senha').value, cnpj: $('cnpj').value, uf: $('uf').value})});
+    const d = await resp.json();
+    if (!resp.ok) throw new Error(d.erro);
+    exibir(d.notas);
+    avisar(d.avisos.join(' · ') + ` · Arquivos salvos em ${d.pasta}`);
+  } catch (err) { avisar('Não deu certo: ' + err.message); }
+  $('buscar').disabled = false; $('senha').value = '';
+};
+
+// Notas inventadas, só para mostrar a tela.
+function exemplos() {
+  const nfe = (n, emitente, crt, prod, ncm, cfop, icms, valor) => ({nome: `demo${n}.xml`, xml:
+    `<NFe><infNFe Id="NFe${n}"><ide><nNF>${n}</nNF><serie>1</serie><mod>55</mod><idDest>1</idDest><tpNF>1</tpNF><dhEmi>2026-12-01</dhEmi></ide>
+     <emit><CNPJ>${emitente.length}</CNPJ><xNome>${emitente}</xNome><CRT>${crt}</CRT></emit><det nItem="1"><prod><cProd>${prod}</cProd><xProd>${prod}</xProd><NCM>${ncm}</NCM><CFOP>${cfop}</CFOP></prod>
+     <imposto><ICMS>${icms}</ICMS></imposto></det><total><vNF>${valor}</vNF></total></infNFe></NFe>`});
+  const a = 'Mercado Exemplo Ltda', b = 'Autopeças Modelo ME';
+  return [
+    nfe(101, a, 1, 'Camiseta básica', '61091000', '5102', '<CSOSN>102</CSOSN>', 189.9),
+    nfe(102, a, 1, 'Refrigerante 2L', '22021000', '5102', '<CSOSN>102</CSOSN>', 96),
+    nfe(104, a, 1, 'Sabonete', '3401', '6102', '<CSOSN>102</CSOSN>', 45.5),
+    nfe(105, a, 1, 'Sabonete', '3401', '6102', '<CSOSN>102</CSOSN>', 52),
+    nfe(230, b, 3, 'Pneu aro 15', '40111000', '5405', '<CST>00</CST>', 1480),
+    {nome: 'cte.xml', xml: '<CTe><infCte><ide><nCT>5521</nCT></ide><emit><xNome>Transportes Fictícios SA</xNome></emit><vPrest><vTPrest>320</vTPrest></vPrest></infCte></CTe>'},
+    {nome: 'nfse.xml', xml: '<NFSe><infNFSe><nNFSe>87</nNFSe><emit><xNome>Contabilidade Exemplo</xNome></emit><valores><vLiq>750</vLiq></valores></infNFSe></NFSe>'},
+  ];
+}
+$('demo').onclick = () => { avisar(''); exibir(exemplos(), true); };
+if (location.hash === '#demo') $('demo').click();
 
 // Autoteste: abrir com #teste no fim do endereço
 if (location.hash === '#teste') {
@@ -177,7 +273,7 @@ if (location.hash === '#teste') {
   const grupoOk = g.length === 1 && g[0][5] === '1, 2' && g[0][4].includes('NCM');
   passou &&= grupoOk;
   document.title = passou ? 'TESTE OK' : 'TESTE FALHOU';
-  $('resumo').textContent = document.title + (passou ? '' : ' ' + JSON.stringify(ok) + ruim);
+  avisar(document.title); $('resumo').textContent = document.title + (passou ? '' : ' ' + JSON.stringify(ok) + ruim);
 }
 </script>
 </html>
