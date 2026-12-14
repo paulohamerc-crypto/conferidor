@@ -27,9 +27,9 @@
 <header><div><h1>Conferidor de NF-e</h1><p>Busca as notas e aponta o que está errado em NCM, CFOP e CST. Tudo roda no seu computador.</p></div></header>
 <main>
 <section class="card sem-imprimir">
-  <h2>Buscar notas</h2>
+  <h2 id="titulo-busca">Buscar notas</h2>
   <form id="busca">
-    <div class="campos">
+    <div class="campos" id="campos">
       <label>Certificado A1 (.pfx)<input id="pfx" type="file" accept=".pfx,.p12" required></label>
       <label>Senha do certificado<input id="senha" type="password" autocomplete="off" required></label>
       <label>CNPJ<input id="cnpj" placeholder="00.000.000/0000-00" required></label>
@@ -39,7 +39,9 @@
     <button type="button" class="leve" id="demo">Ver demonstração</button>
   </form>
   <div id="sem-programa" hidden>
-    <p>Para buscar notas de verdade: instale o <a href="https://nodejs.org">Node.js</a> 24, <a href="busca.zip" download>baixe o programa</a>, extraia tudo e abra o <strong>busca.bat</strong>. Esta tela abre sozinha, já liberada.</p>
+    <p>A busca com certificado funciona no programa para Windows, porque o certificado não deve sair do seu computador.</p>
+    <a class="botao" href="Conferidor.zip" download>Baixar o programa (cerca de 35 MB)</a>
+    <p>Não precisa instalar: clique no arquivo com o botão direito, escolha <strong>Extrair tudo</strong> e dê dois cliques em <strong>Abrir Conferidor</strong>.</p>
     <small>Versão de teste, ainda não testada com certificado real. Traz NF-e, CT-e e NFS-e nacional; não traz NFC-e nem NFS-e de prefeituras fora do padrão nacional.</small>
   </div>
 </section>
@@ -221,9 +223,9 @@ function avisar(msg) { $('resumo').textContent = msg; $('resumo').hidden = !msg;
 $('f').onchange = async e => { avisar(''); exibir(await Promise.all([...e.target.files].map(async f => ({nome: f.name, xml: await f.text()})))); };
 
 $('uf').replaceChildren(...'MS AC AL AM AP BA CE DF ES GO MA MG MT PA PB PE PI PR RJ RN RO RR RS SC SE SP TO'.split(' ').map(u => new Option(u, u)));
-// A busca só funciona quando a tela é aberta pelo programa (busca.bat); no site ela fica desligada.
+// A busca só funciona quando a tela é aberta pelo programa; no site o formulário nem aparece.
 const token = location.hostname === '127.0.0.1' ? location.hash.slice(1) : '';
-if (!token) { $('buscar').disabled = true; $('sem-programa').hidden = false; for (const id of ['pfx', 'senha', 'cnpj', 'uf']) $(id).disabled = true; }
+if (!token) { $('campos').hidden = $('buscar').hidden = true; $('sem-programa').hidden = false; $('titulo-busca').textContent = 'Conheça o Conferidor'; }
 
 $('busca').onsubmit = async e => {
   e.preventDefault();

@@ -2,5 +2,8 @@
 !.gitignore
 !index.html
 !busca.js
-!busca.bat
-!busca.zip
+!Abrir Conferidor.bat
+!empacotar.py
+!licenca-node.txt
+!Conferidor.zip
+!instalador.iss

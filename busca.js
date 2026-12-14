@@ -94,7 +94,7 @@ function pedirSenha() {
   });
 }
 
-const pastaDe = (cnpj, hom) => path.join(__dirname, 'notas', cnpj + (hom ? '-homologacao' : ''));
+const pastaDe = (cnpj, hom) => path.join(require('os').homedir(), 'Documents', 'Conferidor', 'notas', cnpj + (hom ? '-homologacao' : ''));
 
 function validar(cnpj = '', sigla = '') {
   cnpj = String(cnpj).toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -153,7 +153,7 @@ function painel() {
   });
   servidor.listen(0, '127.0.0.1', () => {
     const url = `http://127.0.0.1:${servidor.address().port}/#${token}`;
-    console.log(`Tela aberta no navegador. Se não abrir, copie o endereço:\n${url}\nDeixe esta janela aberta enquanto usar.`);
+    console.log(`Tela aberta no navegador. Se não abrir, copie o endereço:\n${url}\nDeixe esta janela aberta enquanto usar. Para sair, é só fechar.`);
     if (!process.env.SEM_NAVEGADOR) require('child_process').exec(`start "" "${url}"`);
   });
 }
