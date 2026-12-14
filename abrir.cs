@@ -8,7 +8,7 @@ static class Abrir {
     Console.Title = "Contador Certo";
     string p = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "programa"), node = Path.Combine(p, "node.exe");
     if (!File.Exists(node)) {
-      Console.WriteLine("Extraia o ZIP inteiro antes de abrir: botão direito no arquivo, Extrair tudo.");
+      Console.WriteLine("Falta uma parte do programa. Instale de novo pelo site.");
       Console.ReadLine();
       return 1;
     }

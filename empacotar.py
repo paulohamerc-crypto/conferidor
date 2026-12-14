@@ -1,10 +1,7 @@
-# Gera o ContadorCerto.zip: abridor com o selo + Node.js oficial + programa. Rodar nesta pasta: python empacotar.py
-import pathlib, subprocess, zipfile
-NOME = 'CLIQUE AQUI para abrir.exe'
+# Gera o ContadorCertoInstalador.exe. Rodar nesta pasta: python empacotar.py "C:\\caminho\\ISCC.exe"
+# O ISCC vem no Inno Setup 7: https://github.com/jrsoftware/issrc/releases
+import subprocess, sys
 CSC = r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'  # já vem no Windows
-subprocess.run([CSC, '/nologo', '/codepage:65001', '/win32icon:selo.ico', '/out:' + NOME, 'abrir.cs'], check=True)
-with zipfile.ZipFile('ContadorCerto.zip', 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-    z.write(NOME)
-    z.write(pathlib.Path(r'C:\Program Files\nodejs\node.exe'), 'programa/node.exe')
-    for n in ('busca.js', 'index.html', 'licenca-node.txt'):
-        z.write(n, 'programa/' + n)
+subprocess.run(['node', 'busca.js', '--teste'], check=True)
+subprocess.run([CSC, '/nologo', '/codepage:65001', '/win32icon:selo.ico', '/out:CLIQUE AQUI para abrir.exe', 'abrir.cs'], check=True)
+subprocess.run([sys.argv[1], '/Qp', 'instalador.iss'], check=True)
