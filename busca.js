@@ -99,7 +99,9 @@ async function main([pfx, cnpj = '', sigla = '', ambiente]) {
   if (!pfx || !/^[A-Z0-9]{12}\d{2}$/.test(cnpj) || !uf)
     throw new Error('Uso: node --use-system-ca busca.js certificado.pfx CNPJ UF [homologacao]');
   const hom = ambiente === 'homologacao';
-  const agent = new https.Agent({pfx: fs.readFileSync(pfx), passphrase: await pedirSenha(), keepAlive: true});
+  const cert = {pfx: fs.readFileSync(pfx), passphrase: await pedirSenha()};
+  require('tls').createSecureContext(cert); // falha aqui, uma vez, se o arquivo ou a senha estiverem errados
+  const agent = new https.Agent({...cert, keepAlive: true});
   const pasta = path.join(__dirname, 'notas', cnpj + (hom ? '-homologacao' : ''));
   fs.mkdirSync(pasta, {recursive: true});
   const ctx = {agent, hom, uf, cnpj, pasta};
@@ -136,6 +138,7 @@ if (process.argv[2] === '--teste') teste();
 else main(process.argv.slice(2)).catch(e => {
   const dica = /mac verify/i.test(e.message) ? 'Senha do certificado incorreta.'
     : /unsupported/i.test(e.message) ? 'Certificado com criptografia antiga: exporte o .pfx de novo pelo Windows com AES256-SHA256.'
+    : /not enough data|too long|wrong tag|asn1/i.test(e.message) ? 'O arquivo não é um certificado A1 (.pfx) válido.'
     : e.message;
   console.error('Erro: ' + dica);
   process.exitCode = 1;
