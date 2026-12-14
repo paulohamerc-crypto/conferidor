@@ -94,7 +94,8 @@ function pedirSenha() {
   });
 }
 
-const pastaDe = (cnpj, hom) => path.join(require('os').homedir(), 'Documents', 'Conferidor', 'notas', cnpj + (hom ? '-homologacao' : ''));
+const BASE = path.join(require('os').homedir(), 'Documents', 'Contador Certo');
+const pastaDe = (cnpj, hom) => path.join(BASE, 'notas', cnpj + (hom ? '-homologacao' : ''));
 
 function validar(cnpj = '', sigla = '') {
   cnpj = String(cnpj).toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -132,6 +133,49 @@ async function main([pfx, cnpj, sigla, ambiente]) {
   console.log(`Arquivos em ${r.pasta}. Sem nota nova, espere 1 hora antes de consultar de novo.`);
 }
 
+// Histórico: um arquivo por conferência em historico/CNPJ/AAAA-MM_data.json e os XMLs em historico/CNPJ/xml.
+const ID = /^[A-Z0-9]{11,14}\/\d{4}-\d{2}_\d+$/;
+const gravarJson = (arq, dados) => { fs.writeFileSync(arq + '.tmp', JSON.stringify(dados)); fs.renameSync(arq + '.tmp', arq); };
+const lerRegistro = (base, id) => {
+  if (!ID.test(id)) throw new Error('Registro inválido.');
+  return JSON.parse(fs.readFileSync(path.join(base, id + '.json'), 'utf8'));
+};
+
+function listarHistorico(base) {
+  if (!fs.existsSync(base)) return [];
+  return fs.readdirSync(base).flatMap(cnpj => fs.readdirSync(path.join(base, cnpj)).filter(n => n.endsWith('.json')).map(n => {
+    const id = `${cnpj}/${n.slice(0, -5)}`, r = lerRegistro(base, id);
+    return {id, cnpj, nome: r.nome, mes: r.mes, data: r.data, notas: r.notas.length, problemas: r.problemas.length, corrigidos: r.problemas.filter(p => p[6]).length};
+  })).sort((a, b) => b.mes.localeCompare(a.mes) || b.data.localeCompare(a.data));
+}
+
+function guardarHistorico(base, {cnpj, nome, mes, nfe, notas, problemas, xmls}) {
+  if (!/^[A-Z0-9]{11,14}$/.test(cnpj) || !/^\d{4}-\d{2}$/.test(mes) || ![notas, problemas, xmls].every(Array.isArray)) throw new Error('Dados da conferência incompletos.');
+  const pasta = path.join(base, cnpj);
+  fs.mkdirSync(path.join(pasta, 'xml'), {recursive: true});
+  for (const xml of xmls) { // o nome sai do conteúdo: o mesmo XML nunca é guardado duas vezes
+    const arq = path.join(pasta, 'xml', require('crypto').createHash('sha256').update(String(xml)).digest('hex').slice(0, 32) + '.xml');
+    if (!fs.existsSync(arq)) fs.writeFileSync(arq, String(xml));
+  }
+  const ultimo = fs.readdirSync(pasta).filter(n => n.startsWith(mes + '_') && n.endsWith('.json')).sort().at(-1)?.slice(0, -5);
+  const antes = ultimo && lerRegistro(base, `${cnpj}/${ultimo}`);
+  const chave = p => JSON.stringify(p.slice(0, 6));
+  if (antes && JSON.stringify(antes.notas) === JSON.stringify(notas) && antes.problemas.map(chave).join() === problemas.map(chave).join()) return {id: `${cnpj}/${ultimo}`, novo: false};
+  // Conferiu de novo com notas a mais: guarda outro registro e mantém o que já estava corrigido.
+  const feitos = new Map(antes?.problemas.map(p => [chave(p), p[6] || '']));
+  const agora = new Date(), id = `${cnpj}/${mes}_${agora.getTime()}`;
+  gravarJson(path.join(base, id + '.json'), {cnpj, nome, mes, nfe, data: agora.toISOString(), notas, problemas: problemas.map(p => [...p.slice(0, 6), feitos.get(chave(p)) ?? ''])});
+  return {id, novo: true};
+}
+
+function marcarCorrigido(base, {id, indice, corrigido}) {
+  const r = lerRegistro(base, id);
+  if (!r.problemas[indice]) throw new Error('Item não encontrado.');
+  r.problemas[indice][6] = corrigido ? new Date().toISOString() : '';
+  gravarJson(path.join(base, id + '.json'), r);
+  return {corrigido: r.problemas[indice][6]};
+}
+
 // Tela local: só este computador acessa (127.0.0.1) e só a página aberta por aqui conhece o código de acesso.
 function painel() {
   const token = require('crypto').randomBytes(16).toString('hex');
@@ -140,11 +184,18 @@ function painel() {
     const json = (codigo, dados) => responder(codigo, 'application/json; charset=utf-8', JSON.stringify(dados));
     if (req.headers.host !== `127.0.0.1:${servidor.address().port}`) return responder(403, 'text/plain', '');
     if (req.method === 'GET' && req.url.split('?')[0] === '/') return responder(200, 'text/html; charset=utf-8', fs.readFileSync(path.join(__dirname, 'index.html')));
-    if (req.method !== 'POST' || req.url !== '/api/buscar' || req.headers['x-token'] !== token) return responder(404, 'text/plain', '');
+    if (req.method !== 'POST' || req.headers['x-token'] !== token) return responder(404, 'text/plain', '');
     try {
       const partes = []; let tamanho = 0;
-      for await (const p of req) { if ((tamanho += p.length) > 1e6) throw new Error('Arquivo grande demais para um certificado.'); partes.push(p); }
+      for await (const p of req) { if ((tamanho += p.length) > 3e8) throw new Error('Arquivos demais de uma vez. Separe por mês.'); partes.push(p); }
       const d = JSON.parse(Buffer.concat(partes).toString());
+      const historico = path.join(BASE, 'historico');
+      if (req.url === '/api/historico') return json(200, listarHistorico(historico));
+      if (req.url === '/api/abrir') return json(200, lerRegistro(historico, String(d.id)));
+      if (req.url === '/api/guardar') return json(200, guardarHistorico(historico, d));
+      if (req.url === '/api/corrigido') return json(200, marcarCorrigido(historico, d));
+      if (req.url === '/api/pasta') { fs.mkdirSync(BASE, {recursive: true}); require('child_process').spawn('explorer.exe', [BASE]).on('error', () => {}); return json(200, {}); }
+      if (req.url !== '/api/buscar') return responder(404, 'text/plain', '');
       const empresa = validar(d.cnpj, d.uf), avisos = [];
       const r = await executar({pfx: Buffer.from(d.pfx, 'base64'), passphrase: d.senha}, empresa, false, m => avisos.push(m));
       const notas = fs.readdirSync(r.pasta).filter(n => n.endsWith('.xml')).map(n => ({nome: n, xml: fs.readFileSync(path.join(r.pasta, n), 'utf8')}));
@@ -171,6 +222,20 @@ function teste() {
   const n = lerNfse(JSON.stringify({StatusProcessamento: 'DOCUMENTOS_LOCALIZADOS', LoteDFe: [{NSU: 7, TipoDocumento: 'NFSE', ArquivoXml: zip}]}));
   assert.strictEqual(n.docs[0].nsu, 7);
   assert.strictEqual(String(n.docs[0].xml), '<resNFe/>');
+  const base = fs.mkdtempSync(path.join(require('os').tmpdir(), 'cc-')), p = ['erro', 'Loja', 'A', 'NCM inválido', 'Revisar', '1'];
+  const dados = {cnpj: '12345678000195', nome: 'Loja', mes: '2026-12', nfe: 1, notas: [['NF-e', '1', 'Loja', '10']], problemas: [p], xmls: ['<a/>', '<a/>']};
+  const g = guardarHistorico(base, dados);
+  marcarCorrigido(base, {id: g.id, indice: 0, corrigido: true});
+  assert.strictEqual(guardarHistorico(base, dados).novo, false); // nada mudou: não duplica
+  while (Date.now() <= Number(g.id.split('_')[1])); // garante outro horário
+  const g2 = guardarHistorico(base, {...dados, notas: [...dados.notas, ['NF-e', '2', 'Loja', '5']], problemas: [p, [...p.slice(0, 5), '2']]});
+  const r2 = lerRegistro(base, g2.id);
+  assert.ok(g2.novo && r2.problemas[0][6] && !r2.problemas[1][6]); // mantém só o que já estava corrigido
+  assert.strictEqual(listarHistorico(base).length, 2);
+  assert.strictEqual(fs.readdirSync(path.join(base, dados.cnpj, 'xml')).length, 1);
+  assert.throws(() => lerRegistro(base, '../../segredo'));
+  assert.throws(() => guardarHistorico(base, {...dados, cnpj: '../x'}));
+  fs.rmSync(base, {recursive: true});
   console.log('TESTE OK');
 }
 

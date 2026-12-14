@@ -3,7 +3,7 @@
 AppId=ContadorCertoNotas
 AppName=Contador Certo
 SetupIconFile=selo.ico
-AppVersion=0.1
+AppVersion=0.2
 DefaultDirName={localappdata}\Programs\ContadorCerto
 DisableProgramGroupPage=yes
 DisableDirPage=yes

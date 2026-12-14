@@ -37,6 +37,7 @@
   .erro span,.atencao span{display:inline-block;border-radius:20px;padding:2px 11px;font-weight:600;background:#fde3e0;color:#a5211a} .atencao span{background:#fdeec5;color:#80500a}
   #acoes{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin:8px 0 14px} #acoes label{flex:1 1 240px}
   #demo-aviso{background:#fdeec5;border-color:#ecd08a;font-weight:600} small{color:var(--cinza);font-size:14px} .marca small{color:#b9c2cf}
+  #t:not(.com-historico) :is(th,td):nth-child(7){display:none} td label{white-space:nowrap} td input{display:inline-block;width:18px;height:18px;margin:0;vertical-align:-3px}
   [hidden]{display:none!important}
   @media(max-width:560px){#demo,.dupla .botao{width:100%}}
   @media print{header,.sem-imprimir{display:none!important} main{margin:0} .card{box-shadow:none}}
@@ -67,8 +68,8 @@
   <label class="botao escuro">Clique aqui para escolher os XMLs<input class="oculto" id="f" type="file" accept=".xml" multiple></label>
 </section>
 <section id="baixar" class="card" hidden>
-  <h2>Quer buscar as notas com o certificado?</h2>
-  <p>Baixe o programa para Windows. O certificado fica só no seu computador.</p>
+  <h2>Quer guardar o histórico de cada cliente?</h2>
+  <p>O programa para Windows guarda as conferências por empresa e por mês, marca o que já foi corrigido e busca notas com o certificado. Fica tudo só no seu computador.</p>
   <a class="botao" href="ContadorCertoInstalador.exe" download>Clique aqui para baixar</a>
   <ol class="passos">
     <li>Abra o <strong>ContadorCertoInstalador</strong> que foi baixado. Se o navegador perguntar, escolha <strong>Manter</strong>.</li>
@@ -81,10 +82,26 @@
 <p id="resumo" class="card" role="status" hidden></p>
 <p id="demo-aviso" class="card" hidden>Demonstração: empresas e notas inventadas. Nada veio da Receita.</p>
 <div id="numeros" class="numeros" hidden></div>
+<form id="guardar" class="card sem-imprimir" hidden>
+  <h2>Guardar no histórico do cliente</h2>
+  <p>Salva os XMLs e o resultado por empresa e por mês, no seu computador.</p>
+  <label>De qual cliente são estas notas?<select id="cliente"></select></label>
+  <button id="b-guardar" style="margin-top:16px">Clique aqui para guardar</button>
+</form>
 <section id="sec-notas" class="card" hidden><h2>Notas</h2><div class="rolar"><table id="notas"><thead><tr><th>Tipo</th><th>Número</th><th>Emitente</th><th>Valor</th></tr></thead><tbody></tbody></table></div></section>
 <section id="sec-problemas" class="card" hidden><h2>O que corrigir</h2>
   <div id="acoes" class="sem-imprimir"><label>Empresa<select id="emp"></select></label><button id="pdf" type="button" class="pequeno">Imprimir / salvar PDF</button><button id="csv" type="button" class="pequeno escuro">Baixar para Excel</button></div>
-  <div class="rolar"><table id="t"><thead><tr><th>Tipo</th><th>Empresa</th><th>Produto</th><th>Problema</th><th>Como corrigir</th><th>Notas</th></tr></thead><tbody></tbody></table></div>
+  <div class="rolar"><table id="t"><thead><tr><th>Tipo</th><th>Empresa</th><th>Produto</th><th>Problema</th><th>Como corrigir</th><th>Notas</th><th>Corrigido</th></tr></thead><tbody></tbody></table></div>
+</section>
+<section id="sec-historico" class="card sem-imprimir" hidden>
+  <h2>Histórico por cliente</h2>
+  <p id="h-vazio">Ainda não há nada guardado. Confira as notas de um cliente e clique em guardar.</p>
+  <div id="h-dados" hidden>
+    <label>Cliente<select id="h-cliente"></select></label>
+    <div class="rolar"><table id="h-tabela"><thead><tr><th>Cliente</th><th>Mês</th><th>Conferido em</th><th>Documentos</th><th>Corrigidos</th><th></th></tr></thead><tbody></tbody></table></div>
+  </div>
+  <p style="margin:16px 0 0"><button type="button" class="pequeno escuro" id="h-pasta">Abrir a pasta do histórico</button></p>
+  <small>Faça cópia desta pasta em outro lugar: se o computador estragar, é ela que guarda tudo.</small>
 </section>
 <small>Aponta suspeitas para o contador revisar. Não substitui a análise da legislação (benefícios e regras estaduais não são conferidos).</small>
 </main>
@@ -202,14 +219,31 @@ function resumoNota(doc) {
   if (one(doc, 'resNFe')) return ['NF-e (resumo)', txt(doc, 'chNFe').slice(25, 34).replace(/^0+/, ''), txt(doc, 'xNome'), txt(doc, 'vNF')];
 }
 
-function exibir(arquivos, demo = false) {
-  const docs = arquivos.map(a => ({nome: a.nome, doc: ler(a.xml)}));
-  const notas = docs.map(d => resumoNota(d.doc)).filter(Boolean);
-  // CT-e, NFS-e e resumos aparecem na lista, mas não passam pela conferência.
-  const r = conferir(docs.filter(d => one(d.doc, 'infNFe') || txt(d.doc, 'tpEvento') || d.doc.getElementsByTagName('parsererror').length));
-  linhas = agrupar(r.linhas);
+const naoNota = d => one(d.doc, 'infNFe') || txt(d.doc, 'tpEvento') || d.doc.getElementsByTagName('parsererror').length;
+// CT-e, NFS-e e resumos aparecem na lista, mas não passam pela conferência.
+function analisar(docs) {
+  const r = conferir(docs.filter(naoNota));
+  return {notas: docs.map(d => resumoNota(d.doc)).filter(Boolean), nfe: r.total, problemas: agrupar(r.linhas)};
+}
+
+let docsAtuais = [], registro = null;
+function exibir(arquivos, demo = false, cnpj = '') {
+  docsAtuais = arquivos.map(a => ({...a, doc: ler(a.xml)}));
+  registro = null;
+  pintar(analisar(docsAtuais));
+  $('demo-aviso').hidden = !demo;
+  const clientes = empresasDe(docsAtuais);
+  $('cliente').replaceChildren(...clientes.map(([doc, nome]) => new Option(`${nome} (${doc})`, doc)));
+  if (clientes.some(([doc]) => doc === cnpj)) $('cliente').value = cnpj;
+  $('guardar').hidden = !token || demo || !clientes.length;
+  rolarPara(demo ? 'demo-aviso' : 'numeros');
+}
+const rolarPara = id => $(id).scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+
+function pintar({notas, nfe, problemas}) {
+  linhas = problemas;
   const erros = linhas.filter(l => l[0] === 'erro').length;
-  $('numeros').replaceChildren(...[[notas.length, 'documentos'], [r.total, 'NF-e conferidas'], [erros, 'erros'], [linhas.length - erros, 'pontos de atenção']].map(([n, nome]) => {
+  $('numeros').replaceChildren(...[[notas.length, 'documentos'], [nfe, 'NF-e conferidas'], [erros, 'erros'], [linhas.length - erros, 'pontos de atenção']].map(([n, nome]) => {
     const d = document.createElement('div'), b = document.createElement('b'), sp = document.createElement('span');
     d.className = 'card'; b.textContent = n; sp.textContent = nome; d.append(b, sp); return d;
   }));
@@ -220,9 +254,35 @@ function exibir(arquivos, demo = false) {
   $('numeros').hidden = false;
   $('sec-notas').hidden = !notas.length;
   $('sec-problemas').hidden = !linhas.length;
-  $('demo-aviso').hidden = !demo;
-  (demo ? $('demo-aviso') : $('numeros')).scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
 }
+
+// Quem aparece em mais notas costuma ser o cliente do escritório; por isso vem primeiro.
+function empresasDe(docs) {
+  const conta = new Map();
+  for (const {doc} of docs) for (const papel of ['emit', 'dest', 'toma', 'rem']) {
+    const e = one(doc, papel), id = txt(e ?? doc.createElement('x'), 'CNPJ') || txt(e ?? doc.createElement('x'), 'CPF');
+    if (!/^[A-Z0-9]{11,14}$/.test(id)) continue;
+    const x = conta.get(id) ?? conta.set(id, {nome: txt(e, 'xNome') || id, n: 0}).get(id);
+    x.n++;
+  }
+  return [...conta].sort((a, b) => b[1].n - a[1].n).map(([id, x]) => [id, x.nome]);
+}
+
+function mesDe(doc) {
+  const data = txt(doc, 'dCompet') || txt(doc, 'dhEmi');
+  if (data && !txt(doc, 'tpEvento')) return data.slice(0, 7);
+  const chave = txt(doc, 'chNFe'); // evento e resumo: o mês está na chave da nota
+  return chave ? `20${chave.slice(2, 4)}-${chave.slice(4, 6)}` : '';
+}
+
+const api = async (rota, dados = {}) => {
+  const resp = await fetch('/api/' + rota, {method: 'POST', headers: {'X-Token': token}, body: JSON.stringify(dados)});
+  const d = await resp.json();
+  if (!resp.ok) throw new Error(d.erro);
+  return d;
+};
+const mesBr = m => m.split('-').reverse().join('/');
+const diaBr = d => new Date(d).toLocaleDateString('pt-BR');
 
 function linha(valores) {
   const tr = document.createElement('tr');
@@ -231,10 +291,22 @@ function linha(valores) {
 }
 const visiveis = () => linhas.filter(l => !$('emp').value || l[1] === $('emp').value);
 function mostrar() {
-  $('t').tBodies[0].replaceChildren(...visiveis().map(([tipo, ...resto]) => {
-    const tr = linha(['', ...resto]), selo = document.createElement('span');
+  $('t').classList.toggle('com-historico', !!registro);
+  $('t').tBodies[0].replaceChildren(...visiveis().map(l => {
+    const [tipo, ...resto] = l, tr = linha(['', ...resto.slice(0, 5), '']), selo = document.createElement('span');
     selo.textContent = tipo === 'erro' ? 'Erro' : 'Atenção';
     tr.cells[0].className = tipo; tr.cells[0].append(selo);
+    if (registro) {
+      const rotulo = document.createElement('label'), cx = document.createElement('input');
+      const dizer = () => { rotulo.lastChild.textContent = l[6] ? ` em ${diaBr(l[6])}` : ' marcar'; cx.checked = !!l[6]; };
+      cx.type = 'checkbox'; rotulo.append(cx, ''); dizer();
+      cx.onchange = async () => {
+        try { l[6] = (await api('corrigido', {id: registro, indice: linhas.indexOf(l), corrigido: cx.checked})).corrigido; carregarHistorico(); }
+        catch (e) { avisar('Não deu para salvar: ' + e.message); }
+        dizer();
+      };
+      tr.cells[6].append(rotulo);
+    }
     return tr;
   }));
 }
@@ -243,7 +315,7 @@ $('pdf').onclick = () => print();
 $('csv').onclick = () => {
   // prefixo ' impede o Excel de executar texto vindo do XML como fórmula
   const cel = v => `"${String(v).replace(/^([=+\-@])/, "'$1").replaceAll('"', '""')}"`;
-  const csv = [['Tipo','Empresa emitente','Produto','Problema','Como corrigir','Notas'], ...visiveis()].map(l => l.map(cel).join(';')).join('\r\n');
+  const csv = [['Tipo','Empresa emitente','Produto','Problema','Como corrigir','Notas','Corrigido em'], ...visiveis().map(l => [...l.slice(0, 6), l[6] ? diaBr(l[6]) : ''])].map(l => l.map(cel).join(';')).join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob(['﻿' + csv], {type: 'text/csv'}));
   a.download = 'conferencia.csv'; a.click(); URL.revokeObjectURL(a.href);
@@ -257,16 +329,62 @@ $('uf').replaceChildren(...'MS AC AL AM AP BA CE DF ES GO MA MG MT PA PB PE PI P
 const token = location.hostname === '127.0.0.1' ? location.hash.slice(1) : '';
 $('programa').hidden = !token; $('baixar').hidden = !!token;
 
+let registros = [];
+async function carregarHistorico() {
+  registros = await api('historico');
+  const nomes = new Map(registros.map(r => [r.cnpj, r.nome])), escolhido = $('h-cliente').value;
+  $('h-cliente').replaceChildren(new Option('Todos os clientes', ''), ...[...nomes].sort((a, b) => a[1].localeCompare(b[1])).map(([id, nome]) => new Option(`${nome} (${id})`, id)));
+  $('h-cliente').value = nomes.has(escolhido) ? escolhido : '';
+  listarHistorico();
+}
+function listarHistorico() {
+  const lista = registros.filter(r => !$('h-cliente').value || r.cnpj === $('h-cliente').value);
+  $('h-vazio').hidden = !!registros.length; $('h-dados').hidden = !registros.length;
+  $('h-tabela').tBodies[0].replaceChildren(...lista.map(r => {
+    const tr = linha([r.nome, mesBr(r.mes), diaBr(r.data), r.notas, `${r.corrigidos} de ${r.problemas}`, '']), b = document.createElement('button');
+    b.type = 'button'; b.className = 'pequeno'; b.textContent = 'Abrir'; b.setAttribute('aria-label', `Abrir ${r.nome}, ${mesBr(r.mes)}`);
+    b.onclick = () => abrirRegistro(r.id).catch(e => avisar('Não deu para abrir: ' + e.message));
+    tr.cells[5].append(b);
+    return tr;
+  }));
+}
+async function abrirRegistro(id, msg) {
+  const r = await api('abrir', {id});
+  registro = id;
+  pintar(r);
+  $('guardar').hidden = $('demo-aviso').hidden = true;
+  avisar(msg ?? `${r.nome}, ${mesBr(r.mes)}. Conferido em ${diaBr(r.data)}.`);
+  rolarPara('resumo');
+}
+$('h-cliente').onchange = listarHistorico;
+$('h-pasta').onclick = () => api('pasta').catch(e => avisar(e.message));
+$('guardar').onsubmit = async e => {
+  e.preventDefault();
+  $('b-guardar').disabled = true;
+  try {
+    const cnpj = $('cliente').value, nome = $('cliente').selectedOptions[0].text.replace(/ \([^(]*\)$/, '');
+    const meses = Map.groupBy(docsAtuais.filter(d => mesDe(d.doc)), d => mesDe(d.doc)), feitos = [];
+    for (const mes of [...meses.keys()].sort()) { // um registro por mês
+      const docs = meses.get(mes), r = analisar(docs);
+      if (r.notas.length) feitos.push({mes, ...await api('guardar', {cnpj, nome, mes, ...r, xmls: docs.map(d => d.xml)})});
+    }
+    if (!feitos.length) throw new Error('nenhuma nota com data foi encontrada.');
+    await carregarHistorico();
+    const fora = docsAtuais.filter(d => !mesDe(d.doc)).length;
+    await abrirRegistro(feitos.at(-1).id, `Guardado no histórico de ${nome}: ${feitos.map(f => mesBr(f.mes) + (f.novo ? '' : ' (já estava guardado)')).join(', ')}. Agora marque o que for corrigindo.` + (fora ? ` ${fora} arquivo(s) sem data não foram guardados.` : ''));
+  } catch (err) { avisar('Não deu para guardar: ' + err.message); }
+  $('b-guardar').disabled = false;
+};
+$('sec-historico').hidden = !token;
+if (token) carregarHistorico().catch(e => avisar('Não deu para ler o histórico: ' + e.message));
+
 $('busca').onsubmit = async e => {
   e.preventDefault();
   $('buscar').disabled = true; avisar('Buscando as notas, aguarde...');
   try {
     const bytes = new Uint8Array(await $('pfx').files[0].arrayBuffer());
-    const resp = await fetch('/api/buscar', {method: 'POST', headers: {'X-Token': token},
-      body: JSON.stringify({pfx: btoa(String.fromCharCode(...bytes)), senha: $('senha').value, cnpj: $('cnpj').value, uf: $('uf').value})});
-    const d = await resp.json();
-    if (!resp.ok) throw new Error(d.erro);
-    exibir(d.notas);
+    const d = await api('buscar', {pfx: btoa(Array.from(bytes, x => String.fromCharCode(x)).join('')), senha: $('senha').value, cnpj: $('cnpj').value, uf: $('uf').value});
+    exibir(d.notas, false, $('cnpj').value.toUpperCase().replace(/[^A-Z0-9]/g, ''));
     avisar(d.avisos.join(' · ') + ` · Arquivos salvos em ${d.pasta}`);
   } catch (err) { avisar('Não deu certo: ' + err.message); }
   $('buscar').disabled = false; $('senha').value = '';

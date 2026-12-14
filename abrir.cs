@@ -2,7 +2,7 @@
 using System; using System.Diagnostics; using System.IO; using System.Reflection;
 [assembly: AssemblyTitle("Contador Certo")]
 [assembly: AssemblyProduct("Contador Certo")]
-[assembly: AssemblyVersion("0.1.0.0")]
+[assembly: AssemblyVersion("0.2.0.0")]
 static class Abrir {
   static int Main() {
     Console.Title = "Contador Certo";
