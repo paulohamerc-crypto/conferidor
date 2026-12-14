@@ -21,9 +21,11 @@
 <p>Baixa NF-e, CT-e (transporte) e NFS-e do padrão nacional (serviço) de um CNPJ. <strong>Não busca NFC-e</strong> nem NFS-e de prefeituras fora do padrão nacional. Roda no seu computador: o certificado e a senha não saem dele.</p>
 <ol>
 <li>Instale o <a href="https://nodejs.org">Node.js</a> (versão 24).</li>
-<li><a href="busca.js" download>Baixe o busca.js</a> para uma pasta e coloque o certificado A1 (.pfx) nela.</li>
-<li>Nessa pasta, abra o terminal e rode: <code>node --use-system-ca busca.js certificado.pfx CNPJ UF</code></li>
+<li><a href="busca.zip" download>Baixe o busca.zip</a>, clique nele com o botão direito e escolha <strong>Extrair tudo</strong>.</li>
+<li>Coloque o certificado A1 (.pfx) na pasta extraída.</li>
+<li>Dê dois cliques em <strong>busca.bat</strong>. Ele pergunta o CNPJ, o estado e a senha.</li>
 </ol>
+<p><small>O Windows pode avisar que o arquivo veio da internet. A senha não aparece enquanto você digita.</small></p>
 <p><small>Ainda não testada com certificado real. Nem toda nota vem completa: antes da ciência da operação, a Receita entrega só o resumo. NF-e emitidas pela própria empresa não vêm. Espere 1 hora entre consultas sem nota nova.</small></p>
 </section>
 <p><small>Aponta suspeitas para o contador revisar. Não substitui a análise da legislação (benefícios e regras estaduais não são conferidos).</small></p>
